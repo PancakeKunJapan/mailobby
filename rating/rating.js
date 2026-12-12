@@ -202,6 +202,7 @@ function table(list,opt){
         el("td",{className:"num v",textContent:fmtNeed(r.need)}),
         el("td",{className:"num",textContent:r.cur==null?"-":"+"+(r.need-r.cur).toFixed(4)}));
       else cells.push(el("td",{className:"num",textContent:r.ach.toFixed(4)+"%"}),el("td",{className:"num v",textContent:r.value}));
+      cells.forEach((td,k)=>td.dataset.l=head[k]);   // スマホで、各項目の名前を表示するため
       return el("tr",{},...cells);
     })));
 }
@@ -296,6 +297,8 @@ function drawHistory(){
             if(!confirm(when(d.date)+" の記録を削除しますか？"))return;
             saveHistory(loadHistory().filter(x=>x.date!==d.date));drawHistory();}})));
     }))));
+  const hl=["日時","RATING","前回比","新曲枠","旧曲枠",""];
+  for(const tr of $("#history").querySelectorAll("tbody tr"))tr.querySelectorAll("td").forEach((td,k)=>td.dataset.l=hl[k]);
 }
 $("#save").onclick=()=>{
   if(!current)return;

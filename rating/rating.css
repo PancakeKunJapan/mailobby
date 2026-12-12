@@ -84,3 +84,50 @@ dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}
 .csel{font-size:16px;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:#0d101a;color:#fff}
 
 .total small.unk{display:inline-block;margin-left:10px;font-size:.95rem;color:#f7c76b;letter-spacing:0;font-weight:700}
+
+/* スマホでは、表やカードを少し小さくする（PC は変わりません） */
+@media(max-width:600px){
+  .total>div{min-width:100px;padding:10px 12px}
+  .total b{font-size:1.5rem}
+  #total{font-size:2rem}
+  .rtable th{padding:6px 6px;font-size:.66rem}
+  .rtable td{padding:4px 6px;font-size:.8rem}
+  .rtable img{width:30px;height:30px}
+  .rtable .t{min-width:8em}
+  .jgrid{grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:6px}
+  .jv{font-size:.72rem!important}
+  .copybtn{padding:10px 18px}
+  dialog#errdlg,dialog#imgdlg{padding:16px;max-width:94vw}
+  .mrow .mt{flex-basis:100%}
+}
+
+/* ---- スマホ: 表を横にスクロールしなくていいよう、1行ずつのカードにする（PC は変わりません） ---- */
+@media(max-width:640px){
+  .twrap{overflow-x:visible}
+  .rtable,.rtable tbody{display:block;background:none;border:0}
+  .rtable thead{display:none}
+  .rtable tr{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;margin-bottom:6px;padding:8px 10px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+  .rtable tbody tr:hover{background:var(--card)}
+  .rtable td{border:0;padding:0;font-size:.82rem}
+  .rtable td.n{flex:0 0 1.8em;font-size:.72rem}
+  .rtable td img{width:44px;height:44px}
+  .rtable td.t{flex:1 1 calc(100% - 90px);min-width:0;font-size:.9rem;overflow-wrap:anywhere}
+  .rtable td.t small{margin-left:6px}
+  .rtable td.num,.rtable td[data-l]:not(.t):not(.n):not(.acts){flex:0 0 auto}
+  .rtable td.num::before,.rtable td[data-l]:not(.t):not(.n):not(.acts):not(.num):not(:has(>img))::before{content:attr(data-l) " ";color:var(--sub);font-size:.68rem;font-weight:400}
+  .rtable td.num{text-align:left}
+  .rtable td.v{font-size:.95rem}
+  .rtable td.acts{flex:1 1 100%;text-align:right;margin-top:4px}
+  .total{gap:8px}
+  .total>div{min-width:0;flex:1 1 30%;padding:10px 8px}
+  .total b{font-size:1.5rem}
+  #total{font-size:2rem}
+  .total small.unk{display:block;margin:0;font-size:.8rem}
+  .jgrid{grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px}
+  .jv{font-size:.7rem!important}
+  .mrow{gap:6px}
+  dialog#errdlg,dialog#imgdlg{padding:16px;max-width:94vw}
+  .settings .bar{gap:6px}
+  .copybtn{width:100%}
+}
+.notice[hidden]{display:none}
