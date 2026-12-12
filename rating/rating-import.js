@@ -143,27 +143,43 @@ function maitoolBookmarklet(cfg){
         var n=doc.querySelector(sel);
         return n?n.textContent.replace(/\s+/g," ").trim():"";
       };
-      var found={icon:null,plate:null,frame:null};
-      var consider=function(src){
-        if(!src)return;
-        var m=src.match(/\/(icon|plate|frame)\//i);
-        if(m&&!found[m[1].toLowerCase()])found[m[1].toLowerCase()]=new URL(src,res.url).href;
+      var urlOf=function(src){
+        try{return src?new URL(src,res.url).href:null;}catch(e){return null;}
       };
-      var imgs=doc.querySelectorAll("img[src]");
-      for(var i=0;i<imgs.length;i++)consider(imgs[i].getAttribute("src"));
-      var styled=doc.querySelectorAll('[style*="url("]');
-      for(var j=0;j<styled.length;j++){
-        var m=(styled[j].getAttribute("style")||"").match(/url\(["']?([^"')]+)["']?\)/);
-        if(m)consider(m[1]);
+      var bgOf=function(n){
+        var m=(n.getAttribute("style")||"").match(/url\(["']?([^"')]+)["']?\)/);
+        return m?urlOf(m[1]):null;
+      };
+      var nameEl=doc.querySelector(".name_block");
+      var found={icon:null,plate:null,frame:null,course:null,cls:null};
+      var box=nameEl;
+      for(var up=0;box&&up<8;up++){
+        var bg=bgOf(box);
+        if(bg){found.plate=bg;break;}
+        box=box.parentElement;
+      }
+      var root=box||(nameEl&&nameEl.parentElement)||doc.body;
+      var imgs=root.querySelectorAll("img[src]");
+      for(var i=0;i<imgs.length;i++){
+        var src=imgs[i].getAttribute("src")||"";
+        if(/\/(icon)\//i.test(src)&&!found.icon)found.icon=urlOf(src);
+        else if(/(course|dan)/i.test(src)&&!found.course)found.course=urlOf(src);
+        else if(/(class|grade)/i.test(src)&&!found.cls)found.cls=urlOf(src);
+      }
+      if(!found.icon&&imgs.length&&!/(rating|course|class|trophy|dan|grade)/i.test(imgs[0].getAttribute("src")||""))found.icon=urlOf(imgs[0].getAttribute("src"));
+      var all=doc.querySelectorAll("img[src],[style*='url(']");
+      for(var k=0;k<all.length;k++){
+        var s2=all[k].getAttribute("src")||bgOf(all[k])||"";
+        var mm=s2.match(/\/(icon|plate|frame)\//i);
+        if(mm&&!found[mm[1].toLowerCase()])found[mm[1].toLowerCase()]=urlOf(s2);
       }
       var out={
         name:text(".name_block"),
         rating:parseInt(text(".rating_block").replace(/\D/g,""),10)||null,
         title:text(".trophy_block")
       };
-      out.icon=found.icon?await imageData(found.icon):null;
-      out.plate=found.plate?await imageData(found.plate):null;
-      out.frame=found.frame?await imageData(found.frame):null;
+      var keys=["icon"];
+      for(var q=0;q<keys.length;q++)out[keys[q]]=found[keys[q]]?await imageData(found[keys[q]]):null;
       return out;
     }catch(e){
       return null;

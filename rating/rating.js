@@ -42,8 +42,14 @@ async function loadMaster(){
     const key=m.title+"|"+type,s=local.get(key);
     ["bas","adv","exp","mas","remas"].forEach((d,i)=>{
       if(!m[p+"lev_"+d])return;
-      const c=(d==="mas"?s?.c:d==="remas"?s?.rc:null)??parseFloat(m[p+"lev_"+d+"_i"]);
-      if(isFinite(c))consts.set(key+"|"+i,{name:m.title,type,diff:i,c,img:m.image_url});
+      let c=(d==="mas"?s?.c:d==="remas"?s?.rc:null)??parseFloat(m[p+"lev_"+d+"_i"]);
+      let est=false;
+      if(!isFinite(c)){   // 定数が未登録の譜面は、レベルから推定する（13+ → 13.6、13 → 13.0）
+        const lv=parseFloat(m[p+"lev_"+d]);
+        if(!isFinite(lv))return;
+        c=lv+(String(m[p+"lev_"+d]).includes("+")?0.6:0);est=true;
+      }
+      consts.set(key+"|"+i,{name:m.title,type,diff:i,c,img:m.image_url,est});
     });
     verOf.set(key,s?.ver||"不明");
   }
@@ -63,10 +69,9 @@ function pickVersions(){
 
 // ---- 設定（このブラウザに覚えておく） ----
 const SKEY="maitool_rating_settings_v1";
-const settings={mode:"both",showCands:true,cmode:"near",ccount:10,unplayed:true,pname:""};
+const settings={mode:"both",showCands:true,ccount:10,pname:""};
 try{Object.assign(settings,JSON.parse(localStorage.getItem(SKEY))||{});}catch{}
 if(!["both","jacket","title"].includes(settings.mode))settings.mode="both";
-if(!["near","random"].includes(settings.cmode))settings.cmode="near";
 const saveSettings=()=>{try{localStorage.setItem(SKEY,JSON.stringify(settings));}catch{}};
 
 // プレイヤー情報（アイコン・ネームプレート・フレーム）。画像出力に使うので、最新のものを覚えておく
@@ -77,30 +82,41 @@ function cleanPlayer(p){
   if(!p||typeof p!=="object")return null;
   const img=v=>typeof v==="string"&&/^data:image\/(png|jpeg|gif|webp);base64,/.test(v)&&v.length<4e6?v:null;
   const str=(v,n)=>typeof v==="string"?v.slice(0,n):"";
-  const out={name:str(p.name,40),title:str(p.title,80),icon:img(p.icon),plate:img(p.plate),frame:img(p.frame)};
-  return out.name||out.icon||out.plate||out.frame?out:null;
+  const rt=Number.isInteger(p.rating)&&p.rating>0&&p.rating<30000?p.rating:null;
+  const out={rating:rt,name:str(p.name,40),title:str(p.title,80),icon:img(p.icon),plate:img(p.plate),frame:img(p.frame),course:img(p.course),cls:img(p.cls)};
+  return out.name||out.icon||out.plate?out:null;
 }
 function storePlayer(p){
   player=p;
   try{localStorage.setItem(PKEY,JSON.stringify(p));}
-  catch{try{localStorage.setItem(PKEY,JSON.stringify({...p,plate:null,frame:null}));}catch{}}
+  catch{try{localStorage.setItem(PKEY,JSON.stringify({...p,plate:null,frame:null,course:null,cls:null}));}catch{}}
 }
 
+// ---- 定数が見つからなかった譜面は、自分で入力できる（このブラウザに保存） ----
+const XKEY="maitool_extra_consts_v1";
+let extras={};
+try{extras=JSON.parse(localStorage.getItem(XKEY))||{};}catch{}
+const saveExtras=()=>{try{localStorage.setItem(XKEY,JSON.stringify(extras));}catch{}};
+
 // ---- 計算 ----
-let current=null,viewData=null,live=null;
+let current=null,viewData=null,live=null,netRating=null;
 const keyOf=r=>r.name+"|"+r.type+"|"+r.diff;
-const slim=l=>l.map(r=>({name:r.name,type:r.type,diff:r.diff,c:r.c,ach:r.ach,value:r.value,img:r.img}));
+const slim=l=>l.map(r=>({name:r.name,type:r.type,diff:r.diff,c:r.c,ach:r.ach,value:r.value,img:r.img||""}));
 
 function calc(){
-  const rows=[],missing=[];
+  const rows=[],missing=[],manual=[];
   for(const s of scores){
     if(s.name==="")s.name="　";   // 全角スペースだけの曲名の補正
-    const key=s.name+"|"+s.type, info=consts.get(key+"|"+s.diff);
+    const key=s.name+"|"+s.type, xk=key+"|"+s.diff, info=consts.get(xk), x=extras[xk];
+    if(x){   // 手入力の定数を優先
+      rows.push({...s,name:s.name,type:s.type,diff:s.diff,c:x.c,img:info?.img||"",value:singleRating(x.c,s.ach),isNew:!!x.isNew});
+      manual.push({...s,x});continue;
+    }
     if(!info){missing.push(s);continue;}
     rows.push({...s,...info,value:singleRating(info.c,s.ach),isNew:newVersions.has(verOf.get(key))});
   }
   const part=isNew=>{
-    const all=rows.filter(r=>r.isNew===isNew).sort((a,b)=>b.value-a.value||b.c-a.c);
+    const all=rows.filter(r=>r.isNew===isNew).sort((a,b)=>b.value-a.value||b.ach-a.ach||b.c-a.c);
     const k=isNew?SLOTS.new:SLOTS.old, list=all.slice(0,k);
     return {list,border:list.length>=k?list[k-1].value:0,inSlot:new Set(list.map(keyOf))};
   };
@@ -109,35 +125,52 @@ function calc(){
   live={N,O,played:new Map(rows.map(r=>[keyOf(r),r]))};
   current={date:new Date().toISOString(),total:sum(N.list)+sum(O.list),sumNew:sum(N.list),sumOld:sum(O.list),
     news:slim(N.list),olds:slim(O.list),newCands:[],oldCands:[]};
+  // 定数がわからない曲があるときは、本物の RATING を表示し、足りない分を「不明」として横に出す
+  if(missing.length&&netRating&&netRating>current.total){current.unknown=netRating-current.total;current.total=netRating;}
   pickCands();
   render(current,true);
   $("#howto").open=false;
   $("#status").textContent=`maimai NET から${scores.length}譜面を取り込みました`+(missing.length?`（定数が見つからない譜面: ${missing.length}）`:"");
-  $("#missing").hidden=!missing.length;
-  $("#missing").replaceChildren(...(missing.length?[el("h2",{className:"head",textContent:"定数が見つからなかった譜面"}),
-    ...missing.map(m=>el("div",{className:"s",textContent:`${m.name}（${m.type} ${DIFFS[m.diff][1]} Lv${m.lv} ${m.ach.toFixed(4)}%）`}))]:[]));
+  drawMissing(missing,manual);
+}
+function drawMissing(missing,manual){
+  const box=$("#missing");
+  box.hidden=!(missing.length||manual.length);
+  const row=(m,x)=>{
+    const xk=m.name+"|"+m.type+"|"+m.diff;
+    const inp=el("input",{type:"number",step:"0.1",min:"1",max:"16",placeholder:"定数",value:x?x.c:"",className:"cin"});
+    const sel=el("select",{className:"csel"},el("option",{value:"1",textContent:"新曲枠"}),el("option",{value:"0",textContent:"旧曲枠"}));
+    sel.value=x&&!x.isNew?"0":"1";
+    const ok=el("button",{className:"btn",type:"button",textContent:x?"更新":"反映",onclick:()=>{
+      const c=parseFloat(inp.value);
+      if(!(c>=1&&c<=16)){inp.focus();return;}
+      extras[xk]={c:Math.round(c*10)/10,isNew:sel.value==="1"};saveExtras();calc();}});
+    const del=x?el("button",{className:"btn",type:"button",textContent:"取り消し",onclick:()=>{delete extras[xk];saveExtras();calc();}}):"";
+    return el("div",{className:"mrow"},
+      el("span",{className:"mt",textContent:`${m.name}（${m.type} ${DIFFS[m.diff][1]} Lv${m.lv} ${m.ach.toFixed(4)}%）`}),inp,sel,ok,del);
+  };
+  box.replaceChildren(...(box.hidden?[]:[
+    el("h2",{className:"head",textContent:"定数が見つからなかった譜面"}),
+    el("p",{className:"hint",textContent:"楽曲データにまだない曲です。定数を入れて「反映」を押すと、計算に入ります（このブラウザに保存されます）。定数がわかるまでは、計算に入りません。"}),
+    ...missing.map(m=>row(m)),
+    ...(manual.length?[el("h3",{className:"sub",textContent:"手入力した定数"}),...manual.map(m=>row(m,m.x))]:[])]));
 }
 
 // ---- 候補曲：今の枠の最下位より、レートを上げられる譜面 ----
 function candidatePool(P,isNew){
   const pool=[];
-  for(const [k,info] of consts){
-    if(newVersions.has(verOf.get(info.name+"|"+info.type))!==isNew)continue;
-    if(P.inSlot.has(k))continue;
-    const mine=live.played.get(k);
-    if(!mine&&!settings.unplayed)continue;
-    const need=needAch(info.c,P.border);
+  for(const [k,r] of live.played){   // プレイ済みの譜面だけ
+    if(r.isNew!==isNew||P.inSlot.has(k))continue;
+    const need=needAch(r.c,P.border);
     if(need==null)continue;
-    pool.push({name:info.name,type:info.type,diff:info.diff,c:info.c,img:info.img,cur:mine?mine.ach:null,need});
+    pool.push({name:r.name,type:r.type,diff:r.diff,c:r.c,img:r.img||"",cur:r.ach,need});
   }
   return pool;
 }
-function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 function pickFrom(pool,n){
-  if(settings.cmode==="random")return shuffle(pool).slice(0,n);
-  // 惜しい順: いまの記録から、必要な達成率までの差が小さい順
-  const gap=r=>r.need-(r.cur??0);
-  return pool.slice().sort((a,b)=>gap(a)-gap(b)||b.c-a.c).slice(0,n);
+  // 必要な達成率までの差が小さい順。同じなら、今の達成率が高い順
+  const gap=r=>r.need-r.cur;
+  return pool.slice().sort((a,b)=>gap(a)-gap(b)||b.cur-a.cur||b.c-a.c).slice(0,n);
 }
 function pickCands(){
   if(!live||!current)return;
@@ -146,6 +179,7 @@ function pickCands(){
   current.candBorder={new:live.N.border,old:live.O.border};
 }
 
+const jk=r=>r.img?REMOTE+"jacket/"+r.img:"data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 // ---- 表示（ジャケット+曲名 / ジャケットのみ / 曲名のみ） ----
 function listView(list,opt={}){
   if(!list||!list.length)return el("p",{className:"empty",textContent:opt.cand?"該当する曲はありません。":"該当する曲はありません。"});
@@ -160,7 +194,7 @@ function table(list,opt){
       const [,label,color]=DIFFS[r.diff];
       const chip=el("span",{className:"chip",textContent:label});chip.style.setProperty("--c",color);
       const cells=[el("td",{className:"n",textContent:i+1})];
-      if(showJ)cells.push(el("td",{},el("img",{src:REMOTE+"jacket/"+r.img,alt:"",loading:"lazy"})));
+      if(showJ)cells.push(el("td",{},el("img",{src:jk(r),alt:"",loading:"lazy"})));
       cells.push(el("td",{className:"t",textContent:r.name},el("small",{textContent:r.type})),el("td",{},chip),
         el("td",{className:"num",textContent:r.c.toFixed(1)}));
       if(opt.cand)cells.push(
@@ -178,7 +212,7 @@ function jacketGrid(list,opt){
       ?`${r.name}\n${r.type} ${label} ${r.c.toFixed(1)}\n現在 ${r.cur==null?"未プレイ":r.cur.toFixed(4)+"%"}　必要 ${fmtNeed(r.need)}`
       :`${r.name}\n${r.type} ${label} ${r.c.toFixed(1)}\n${r.ach.toFixed(4)}%　レート ${r.value}`;
     const t=el("div",{className:"jtile",title:tip},
-      el("img",{src:REMOTE+"jacket/"+r.img,alt:r.name,loading:"lazy"}),
+      el("img",{src:jk(r),alt:r.name,loading:"lazy"}),
       el("span",{className:"jn",textContent:i+1}),el("span",{className:"jt",textContent:r.type}),
       el("span",{className:"jv",textContent:opt.cand?fmtNeedShort(r.need):r.value}));
     t.style.setProperty("--c",color);return t;
@@ -194,17 +228,14 @@ function drawLists(d){
 }
 function syncControls(liveView){
   $("#showCands").checked=settings.showCands;
-  $("#unplayed").checked=settings.unplayed;
   $("#candCount").value=String(settings.ccount);
-  for(const x of document.querySelectorAll("[data-cmode]"))x.setAttribute("aria-pressed",x.dataset.cmode===settings.cmode);
   $("#candBar").classList.toggle("off",!settings.showCands);
   for(const n of document.querySelectorAll(".candopts button,.candopts select,.candopts input"))n.disabled=!settings.showCands||!liveView;
-  $("#reroll").hidden=settings.cmode!=="random";
 }
 function render(d,isLive){
   viewData=d;
   $("#result").hidden=false;
-  $("#total").textContent=d.total;$("#sumNew").textContent=d.sumNew;$("#sumOld").textContent=d.sumOld;
+  $("#total").textContent=d.total;$("#unknown").hidden=!d.unknown;$("#unknown").textContent=d.unknown?`不明【${d.unknown}】`:"";$("#total").dataset.tier=ratingTier(d.total);$("#sumNew").textContent=d.sumNew;$("#sumOld").textContent=d.sumOld;
   drawLists(d);syncControls(isLive);
   const v=$("#viewing");v.hidden=isLive;
   if(!isLive){
@@ -217,13 +248,8 @@ function render(d,isLive){
 for(const b of document.querySelectorAll("[data-mode]"))b.onclick=()=>{
   settings.mode=b.dataset.mode;saveSettings();if(viewData)drawLists(viewData);
 };
-for(const b of document.querySelectorAll("[data-cmode]"))b.onclick=()=>{
-  settings.cmode=b.dataset.cmode;saveSettings();pickCands();if(viewData===current)render(current,true);else syncControls(false);
-};
 $("#showCands").onchange=e=>{settings.showCands=e.target.checked;saveSettings();if(viewData)drawLists(viewData);syncControls(viewData===current);};
-$("#unplayed").onchange=e=>{settings.unplayed=e.target.checked;saveSettings();pickCands();if(viewData===current)render(current,true);};
 $("#candCount").onchange=e=>{settings.ccount=+e.target.value;saveSettings();pickCands();if(viewData===current)render(current,true);};
-$("#reroll").onclick=()=>{pickCands();if(viewData===current)render(current,true);};
 $("#pname").value=settings.pname||player?.name||"";
 $("#pname").oninput=e=>{settings.pname=e.target.value;saveSettings();};
 syncControls(true);
@@ -235,7 +261,7 @@ $("#makeImg").onclick=async()=>{
   if(!viewData)return;
   const note=$("#imgNote");note.textContent="画像を作成中…";$("#makeImg").disabled=true;
   try{
-    const cv=await makeImage({d:viewData,mode:settings.mode,showCands:settings.showCands,player,pname:$("#pname").value.trim(),candMode:settings.cmode});
+    const cv=await makeImage({d:viewData,mode:settings.mode,showCands:settings.showCands,player,pname:$("#pname").value.trim()});
     const blob=await new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error("画像を作れませんでした")),"image/png"));
     if(imgUrl)URL.revokeObjectURL(imgUrl);
     imgUrl=URL.createObjectURL(blob);
@@ -330,6 +356,7 @@ addEventListener("message",e=>{
     }
     scores=m.scores;
     const p=cleanPlayer(m.player);
+    netRating=p?.rating??null;
     if(p){storePlayer(p);if(p.name){settings.pname=p.name;$("#pname").value=p.name;saveSettings();}}
     ready.then(calc);
   }
